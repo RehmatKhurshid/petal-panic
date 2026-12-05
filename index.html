@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Petal Panic — catch the drops, grow the garden</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌧️</text></svg>">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,800&family=Hanken+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --night:#150d2e; --card:#241647; --ink:#fff4dc; --soft:#c9b8f0;
+  --gold:#ffc83d; --pink:#ff4f93; --btn:#ffc83d; --btntext:#2a1500;
+  --serif:'Fraunces',Georgia,'Times New Roman',serif;
+  --sans:'Hanken Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--night:#150d2e}}
+:root[data-theme="dark"]{--night:#150d2e}
+html,body{height:100%;margin:0}
+body{background:var(--night);color:var(--ink);font-family:var(--sans);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;
+  padding:calc(env(safe-area-inset-top,0px) + .9rem) 1.1rem 0;pointer-events:none;z-index:2}
+.score{font-family:var(--serif);font-weight:800;font-size:clamp(2.5rem,8vw,4.5rem);line-height:1;letter-spacing:-.03em}
+.sub{font-size:.95rem;color:var(--soft);margin-top:.2rem}
+.lives{font-size:1.7rem;letter-spacing:.2rem;text-align:right}
+.combo{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-family:var(--serif);font-weight:800;font-size:clamp(1.5rem,5vw,2.5rem);color:var(--gold);opacity:0;transition:opacity .25s;pointer-events:none;z-index:2}
+.combo.on{opacity:1}
+.mute{position:fixed;right:1.1rem;top:calc(env(safe-area-inset-top,0px) + 3.4rem);z-index:2;padding:.35rem .85rem;font-size:.9rem;background:transparent;color:var(--ink);border:2px solid var(--soft)}
+.mute:hover{background:var(--soft);color:var(--night)}
+#ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:1.5rem;z-index:3;background:rgba(21,13,46,.72)}
+#ui.hide{display:none}
+.panel{background:var(--card);border-radius:1.75rem 1.75rem 1.75rem .4rem;padding:clamp(1.5rem,5vw,2.75rem);max-width:30rem;text-align:left;box-shadow:0 0 0 2px var(--gold)}
+.panel{max-height:92vh;overflow:auto}
+.panel h1{margin:0 0 .6rem;font-family:var(--serif);font-weight:800;font-size:clamp(2.4rem,9vw,3.9rem);line-height:.95;letter-spacing:-.035em}
+.panel p{margin:.4rem 0;color:var(--soft);line-height:1.5}
+.legend{display:grid;gap:.5rem;margin:1.1rem 0 1.4rem;color:var(--ink)}
+.legend div{display:flex;gap:.7rem;align-items:center}
+.legend i{width:1.1rem;height:1.1rem;border-radius:50%;flex:none}
+button{font:inherit;font-weight:600;background:var(--btn);color:var(--btntext);border:0;padding:.9rem 1.8rem;border-radius:999px;cursor:pointer;touch-action:manipulation}
+button:hover{filter:brightness(1.08)}
+:focus-visible{outline:3px solid var(--pink);outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Petal Panic game board"></canvas>
+<div class="hud" aria-live="polite">
+  <div><div class="score" id="score">0</div><div class="sub" id="best">Best 0</div><div class="sub" id="lvl">Level 1</div></div>
+  <div class="lives" id="lives" aria-label="Lives"></div>
+</div>
+<div class="combo" id="combo"></div>
+<button class="mute" id="mute" type="button">Sound on</button>
+
+<div id="ui">
+  <div class="panel">
+    <h1 id="title">Petal Panic</h1>
+    <p id="msg">Catch the drops in your bowl. Avoid the red spikes.</p>
+    <div class="legend">
+      <div><i style="background:#ffc83d"></i>Yellow drop: Catch it. You get a point and a new flower grows.</div>
+      <div><i style="background:#6fd3ff"></i>Blue drop: Catch it. You get a point, but no flower.</div>
+      <div><i style="background:#ff2d55"></i>Red spiky thing (thorn): Don’t catch it! It takes away one of your 3 lives, and one of your flowers dies. Let it fall past you.</div>
+      <div><i style="background:#ff4f93"></i>Pink heart: Catch it. It gives you back a life you lost.</div>
+      
+      
+      <div><i style="background:#5dffb0"></i>Shield: blocks thorns for 2 seconds</div>
+    </div>
+    <button id="go" type="button">Start</button>
+    <p style="font-size:.9rem">Move your finger or mouse to move the bowl. You have 3 lives. It gets harder every 5 points.</p>
+  </div>
+</div>
+
+<script>
+(function(){
+  var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  var elScore=document.getElementById('score'), elBest=document.getElementById('best'), elLives=document.getElementById('lives');
+  var elCombo=document.getElementById('combo'), ui=document.getElementById('ui'), go=document.getElementById('go');
+  var W,H,DPR,ground,bowlY,bowlW;
+  var best=0; try{best=+localStorage.getItem('rehmat-rain-best')||0}catch(e){}
+  elBest.textContent='Best '+best;
+
+  var stars=[],items=[],flowers=[],sparks=[];
+  var level=1,frozen=0,magnet=0,shield=0,px,tx,score,lives,streak,running=false,spawn,time=0,last=0,keys={},shake=0;
+  var PAL=[['#ff4f93','#ff9bc4'],['#ff9a2e','#ffd08a'],['#a66bff','#d3b3ff']];
+  var AC=null,muted=false;
+  function tone(f,d,type,v,slide){
+    if(muted)return;
+    try{
+      if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();
+      var o=AC.createOscillator(),g=AC.createGain(),n=AC.currentTime;
+      o.type=type||'sine';o.frequency.setValueAtTime(f,n);
+      if(slide)o.frequency.exponentialRampToValueAtTime(slide,n+d);
+      g.gain.setValueAtTime(v||.08,n);g.gain.exponentialRampToValueAtTime(.0001,n+d);
+      o.connect(g);g.connect(AC.destination);o.start();o.stop(n+d);
+    }catch(e){}
+  }
+
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=innerWidth;H=innerHeight;
+    cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);
+    var mobile=W<700||(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+    ground=H-(mobile?Math.max(130,H*.22):Math.max(44,H*.07));bowlY=ground-14;bowlW=Math.max(70,Math.min(105,W*.17));
+    stars=[];for(var i=0;i<90;i++)stars.push({x:Math.random()*W,y:Math.random()*ground*.9,r:Math.random()*1.4+.3,p:Math.random()*6});
+    if(px==null){px=tx=W/2}
+  }
+  addEventListener('resize',resize);resize();
+
+  function setLives(){var s='';for(var i=0;i<3;i++)s+=i<lives?'🌷':'🥀';elLives.textContent=s}
+  function setLevel(){document.getElementById('lvl').textContent='Level '+level}
+  function showLevel(){setLevel();elCombo.textContent='Level '+level+'!';elCombo.classList.add('on');tone(600,.12,'square',.05);setTimeout(function(){tone(900,.2,'square',.05)},120);setTimeout(function(){elCombo.classList.remove('on')},1300)}
+  function showPower(t){var n={star:'Freeze!',magnet:'Magnet!',shield:'Shield on!'};elCombo.textContent=n[t];elCombo.classList.add('on');setTimeout(function(){elCombo.classList.remove('on')},1100)}
+  function reset(){items=[];flowers=[];sparks=[];score=0;lives=3;streak=0;spawn=0;time=0;level=1;setLevel();frozen=0;magnet=0;shield=0;elScore.textContent='0';setLives();elCombo.classList.remove('on')}
+
+  function addFlower(){
+    if(flowers.length>=70)return;
+    var x=24+Math.random()*(W-48),c=Math.floor(Math.random()*3);
+    flowers.push({x:x,h:0,t:34+Math.random()*Math.min(H*.28,140),c:c,s:11+Math.random()*7,ph:Math.random()*6});
+  }
+  function burst(x,y,col,n){for(var i=0;i<n;i++){var a=Math.random()*6.28,v=40+Math.random()*130;sparks.push({x:x,y:y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-40,l:.6,col:col})}}
+
+  function spawnItem(){
+    var lvl=Math.min(1,(level-1)/8), r=Math.random(), type;
+    if(Math.random()<.03)type='shield';else if(lives<3&&Math.random()<.05)type='heart';else if(r<.3+lvl*.25)type='thorn';else if(r<.46+lvl*.25)type='blue';else type='gold';
+    items.push({x:20+Math.random()*(W-40),y:-20,v:((175+Math.random()*60)+(level-1)*30)*(type==='thorn'?1.12:1),type:type,r:type==='thorn'?17:13,rot:0});
+  }
+
+  function start(){
+    reset();running=true;ui.classList.add('hide');last=performance.now();
+  }
+  function end(){tone(260,.7,'triangle',.1,60);
+    running=false;
+    if(score>best){best=score;try{localStorage.setItem('rehmat-rain-best',best)}catch(e){}}
+    elBest.textContent='Best '+best;
+    document.getElementById('title').textContent=score+' blessings';
+    document.getElementById('msg').textContent=flowers.length+' flowers are blooming in your garden. '+(score>=best&&score>0?'That is a new best.':'Your best is '+best+'.');
+    go.textContent='Play again';ui.classList.remove('hide');go.focus();
+  }
+  go.addEventListener('click',function(){start();tone(440,.1)});
+  var mb=document.getElementById('mute');
+  mb.addEventListener('click',function(e){e.stopPropagation();muted=!muted;mb.textContent=muted?'Sound off':'Sound on'});
+
+  function pos(e){var t=e.touches?e.touches[0]:e;tx=t.clientX}
+  addEventListener('pointermove',pos);addEventListener('pointerdown',pos);
+  addEventListener('keydown',function(e){keys[e.key]=1;if(!running&&(e.key==='Enter'||e.key===' ')&&document.activeElement!==go){start()}});
+  addEventListener('keyup',function(e){keys[e.key]=0});
+
+  function update(dt){
+    time+=dt;
+    if(shield>0)shield-=dt;
+    var nl=Math.min(10,Math.floor(score/5)+1);
+    if(running&&nl>level){level=nl;showLevel()}
+    if(keys.ArrowLeft||keys.a||keys.A)tx-=520*dt;
+    if(keys.ArrowRight||keys.d||keys.D)tx+=520*dt;
+    tx=Math.max(bowlW/2,Math.min(W-bowlW/2,tx));
+    px+=(tx-px)*Math.min(1,dt*16);
+    if(frozen<=0)spawn-=dt;
+    if(running&&spawn<=0){spawnItem();spawn=Math.max(.13,.28-(level-1)*.017)}
+    for(var i=items.length-1;i>=0;i--){
+      var it=items[i];if(frozen<=0)it.y+=it.v*dt;it.rot+=dt*3;if(magnet>0&&frozen<=0&&it.type!=='thorn'&&it.y>60)it.x+=(px-it.x)*Math.min(1,dt*4);
+      if(running&&it.y>=bowlY-6&&it.y<=bowlY+18&&Math.abs(it.x-px)<bowlW/2){
+        items.splice(i,1);
+        if(it.type==='star'||it.type==='magnet'||it.type==='shield'){
+          shield=2;
+          showPower(it.type);burst(it.x,bowlY,'#8ff0ff',18);tone(700,.1,'triangle',.08);setTimeout(function(){tone(1000,.18,'triangle',.08)},90);
+          continue;
+        }
+        if(it.type==='heart'){
+          if(lives<3){lives++;setLives()}else{score+=5;elScore.textContent=score}
+          burst(it.x,bowlY,'#ff4f93',22);tone(660,.15);setTimeout(function(){tone(880,.25)},110);
+          for(var q=0;q<3;q++)addFlower();
+          continue;
+        }
+        if(it.type==='thorn'){
+          if(shield>0){burst(it.x,bowlY,'#5dffb0',16);tone(900,.15,'square',.06);continue}
+          lives--;streak=0;shake=.35;setLives();burst(it.x,bowlY,'#ff2d55',16);tone(130,.35,'sawtooth',.1,60);
+          if(flowers.length)flowers.splice(Math.floor(Math.random()*flowers.length),1);
+          if(lives<=0){end()}
+        }else{
+          streak++;var pts=1+Math.floor(streak/6);score+=pts;elScore.textContent=score;
+          if(it.type==='gold'){addFlower();burst(it.x,bowlY,'#ffc83d',12);tone(520+Math.min(streak,14)*35,.18,'sine',.09)}else{burst(it.x,bowlY,'#6fd3ff',10);tone(780,.12,'triangle',.07)}
+          if(streak>=6){elCombo.textContent='x'+pts+' streak '+streak;elCombo.classList.add('on')}
+        }
+        continue;
+      }
+      if(it.y>ground+10){
+        if(it.type==='gold'&&running){streak=0;elCombo.classList.remove('on')}
+        items.splice(i,1);
+      }
+    }
+    flowers.forEach(function(f){if(f.h<f.t)f.h=Math.min(f.t,f.h+dt*60)});
+    for(var j=sparks.length-1;j>=0;j--){var s=sparks[j];s.l-=dt;if(s.l<=0){sparks.splice(j,1);continue}s.x+=s.vx*dt;s.y+=s.vy*dt;s.vy+=300*dt}
+    if(shake>0)shake-=dt;
+  }
+
+  function powerShape(it){
+    var r=it.r*1.4;
+    if(it.type==='star'){for(var i=0;i<10;i++){var a=-Math.PI/2+i*Math.PI/5,q=i%2?r*.5:r;ctx.lineTo(Math.cos(a)*q,Math.sin(a)*q)}ctx.closePath()}
+    else if(it.type==='magnet'){ctx.moveTo(-r,-r);ctx.lineTo(-r*.45,-r);ctx.lineTo(-r*.45,r*.2);ctx.quadraticCurveTo(-r*.45,r*.6,0,r*.6);ctx.quadraticCurveTo(r*.45,r*.6,r*.45,r*.2);ctx.lineTo(r*.45,-r);ctx.lineTo(r,-r);ctx.lineTo(r,r*.25);ctx.quadraticCurveTo(r,r*1.25,0,r*1.25);ctx.quadraticCurveTo(-r,r*1.25,-r,r*.25);ctx.closePath()}
+    else{ctx.moveTo(0,-r);ctx.lineTo(r*.9,-r*.6);ctx.quadraticCurveTo(r*.9,r*.6,0,r*1.1);ctx.quadraticCurveTo(-r*.9,r*.6,-r*.9,-r*.6);ctx.closePath()}
+  }
+  function tulip(f){
+    var sway=Math.sin(time*1.4+f.ph)*3,hx=f.x+sway,hy=ground-f.h,c=PAL[f.c];
+    ctx.strokeStyle='#2f9e6f';ctx.lineWidth=3;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(f.x,ground+2);ctx.quadraticCurveTo(f.x+sway*.2,ground-f.h*.5,hx,hy);ctx.stroke();
+    if(f.h<f.t*.55)return;
+    var k=Math.min(1,(f.h-f.t*.55)/(f.t*.45)),s=f.s*k;
+    function pet(rot,col){
+      ctx.save();ctx.translate(hx,hy);ctx.rotate(rot);ctx.fillStyle=col;ctx.beginPath();
+      ctx.moveTo(0,0);ctx.bezierCurveTo(-s*.55,-s*.2,-s*.5,-s*1.15,0,-s*1.45);ctx.bezierCurveTo(s*.5,-s*1.15,s*.55,-s*.2,0,0);ctx.fill();ctx.restore();
+    }
+    pet(-.42,c[0]);pet(.42,c[0]);pet(0,c[1]);
+  }
+
+  function draw(){
+    var d=Math.min(1,flowers.length/40);
+    function mx(a,b){return 'rgb('+a.map(function(v,i){return Math.round(v+(b[i]-v)*d)}).join(',')+')'}
+    var g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,mx([21,13,46],[44,31,110]));g.addColorStop(.7,mx([43,23,87],[190,70,130]));g.addColorStop(1,mx([74,31,92],[255,170,90]));
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    ctx.save();
+    if(shake>0)ctx.translate((Math.random()-.5)*10,(Math.random()-.5)*10);
+    stars.forEach(function(s){ctx.globalAlpha=(.35+.5*Math.abs(Math.sin(time*.8+s.p)))*(1-d*.85);ctx.fillStyle='#fff4dc';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.28);ctx.fill()});
+    ctx.globalAlpha=1;
+    ctx.fillStyle=mx([255,244,220],[255,205,110]);ctx.beginPath();ctx.arc(W*.78,ground*(.24+d*.5),Math.max(24,W*.04),0,6.28);ctx.fill();
+    ctx.fillStyle=mx([27,15,56],[60,25,70]);ctx.fillRect(0,ground,W,H-ground);
+    flowers.forEach(tulip);
+    items.forEach(function(it){
+      ctx.save();ctx.translate(it.x,it.y);
+      if(it.type==='thorn'){
+        ctx.rotate(it.rot);ctx.fillStyle='#ff2d55';ctx.beginPath();
+        for(var i=0;i<10;i++){var a=i*Math.PI/5,r=i%2?it.r*.55:it.r*1.15;ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r)}
+        ctx.closePath();ctx.fill();
+      }else{
+        var col=it.type==='star'?'#ffffff':it.type==='magnet'?'#b06bff':it.type==='shield'?'#5dffb0':it.type==='gold'?'#ffc83d':it.type==='heart'?'#ff4f93':'#6fd3ff';
+        ctx.fillStyle=col;ctx.shadowColor=col;ctx.shadowBlur=14;
+        ctx.beginPath();
+        if(it.type==='heart'){var h=it.r*1.3;ctx.moveTo(0,h*.9);ctx.bezierCurveTo(-h*1.6,-h*.2,-h*.7,-h*1.3,0,-h*.5);ctx.bezierCurveTo(h*.7,-h*1.3,h*1.6,-h*.2,0,h*.9)}
+        else if(it.type==='star'||it.type==='magnet'||it.type==='shield'){powerShape(it)}
+        else{ctx.moveTo(0,-it.r*1.7);ctx.bezierCurveTo(it.r*1.1,-it.r*.4,it.r,it.r,0,it.r);ctx.bezierCurveTo(-it.r,it.r,-it.r*1.1,-it.r*.4,0,-it.r*1.7)}
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+    // bowl
+    ctx.save();ctx.translate(px,bowlY);
+    ctx.fillStyle='#fff4dc';ctx.beginPath();ctx.moveTo(-bowlW/2,-4);ctx.quadraticCurveTo(-bowlW/2+8,22,0,24);ctx.quadraticCurveTo(bowlW/2-8,22,bowlW/2,-4);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#ffc83d';ctx.fillRect(-bowlW/2,-6,bowlW,5);
+    if(shield>0){ctx.strokeStyle='#5dffb0';ctx.lineWidth=3;ctx.shadowColor='#5dffb0';ctx.shadowBlur=14;ctx.beginPath();ctx.ellipse(0,6,bowlW*.62,34,0,0,6.28);ctx.stroke();ctx.shadowBlur=0}
+    if(magnet>0){ctx.strokeStyle='#b06bff';ctx.lineWidth=2;ctx.globalAlpha=.6;for(var m=0;m<3;m++){ctx.beginPath();ctx.arc(0,-8,30+m*22+(time*40%22),Math.PI*1.15,Math.PI*1.85);ctx.stroke()}ctx.globalAlpha=1}
+    ctx.restore();
+    sparks.forEach(function(s){ctx.globalAlpha=Math.max(0,s.l/.6);ctx.fillStyle=s.col;ctx.fillRect(s.x,s.y,3,3)});
+    if(frozen>0){ctx.globalAlpha=.16;ctx.fillStyle='#8fe3ff';ctx.fillRect(0,0,W,H)}
+    ctx.globalAlpha=1;ctx.restore();
+  }
+
+  function loop(t){
+    var dt=Math.min(.05,(t-last)/1000||0);last=t;
+    update(dt);draw();requestAnimationFrame(loop);
+  }
+  document.addEventListener('visibilitychange',function(){last=performance.now()});
+  reset();for(var i=0;i<6;i++){addFlower();flowers[i].h=flowers[i].t}
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
